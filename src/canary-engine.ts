@@ -63,6 +63,9 @@ interface ChainState {
 }
 
 const TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+// Upper bound on live sessions held in memory. A stdio server normally serves a single
+// conversation, so this is only ever reached by a client minting sessions in a loop.
+const MAX_SESSIONS = 1000;
 const ANCHOR_CHECK_MIN_CALLS = 5;
 const ANCHOR_CHECK_MAX_CALLS = 12;
 
@@ -221,7 +224,11 @@ export class CanaryRegistry {
   }
 
   private mint(status: "ISSUED" | "UNKNOWN_SESSION", detail: string): CheckResult {
-    const sessionId = randomBytes(4).toString("hex");
+    this.evictIfFull();
+    let sessionId: string;
+    do {
+      sessionId = randomBytes(4).toString("hex");
+    } while (this.chains.has(sessionId));
     const key = randomTag();
     const anchor = randomTag();
     const rootAnchor = randomTag();
@@ -259,6 +266,22 @@ export class CanaryRegistry {
       result.warning = `⚠️ CONTINUITY WARNING: ${status} — ${detail}`;
     }
     return result;
+  }
+
+  /** Drops the least recently seen session(s) so the registry never exceeds MAX_SESSIONS. */
+  private evictIfFull(): void {
+    while (this.chains.size >= MAX_SESSIONS) {
+      let oldestId: string | undefined;
+      let oldestSeen = Infinity;
+      for (const [id, chain] of this.chains) {
+        if (chain.lastSeenAt < oldestSeen) {
+          oldestSeen = chain.lastSeenAt;
+          oldestId = id;
+        }
+      }
+      if (oldestId === undefined) return;
+      this.chains.delete(oldestId);
+    }
   }
 
   private sweepExpired(): void {
