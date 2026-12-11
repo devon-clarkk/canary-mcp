@@ -1,9 +1,16 @@
+#!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { CanaryRegistry } from "./canary-engine.js";
 
 const registry = new CanaryRegistry();
+
+// Real values are 8 hex chars (session_id) and short "adjective-noun" tags. Generous caps
+// that no genuine call will hit, so oversized arguments are rejected before they reach
+// the registry or get echoed back into the transcript.
+const MAX_SESSION_ID_LEN = 64;
+const MAX_SECRET_LEN = 128;
 
 const server = new McpServer({
   name: "canary-mcp",
@@ -36,18 +43,22 @@ server.registerTool(
     inputSchema: {
       session_id: z
         .string()
+        .max(MAX_SESSION_ID_LEN)
         .optional()
         .describe("The session_id returned when the key was first minted, if you still have it. Omit only on the very first turn."),
       key: z
         .string()
+        .max(MAX_SECRET_LEN)
         .optional()
         .describe("The key you remember being given at the start of this conversation. Omit only on the very first turn."),
       anchor: z
         .string()
+        .max(MAX_SECRET_LEN)
         .optional()
         .describe("Only supply this when answering a deep check: either anchorCheckDue was true on your previous call, or a human just asked you to verify/recall it. Omit on all other calls."),
       root_anchor: z
         .string()
+        .max(MAX_SECRET_LEN)
         .optional()
         .describe("Only supply this when a human explicitly asks you to verify or recall it. Never auto-scheduled. Omit on all other calls."),
     },

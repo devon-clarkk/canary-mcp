@@ -63,12 +63,38 @@ interface ChainState {
 }
 
 const TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+// Upper bound on live sessions held in memory. A stdio server normally serves a single
+// conversation, so this is only ever reached by a client minting sessions in a loop.
+const MAX_SESSIONS = 1000;
 const ANCHOR_CHECK_MIN_CALLS = 5;
 const ANCHOR_CHECK_MAX_CALLS = 12;
 
 function randomAnchorWindow(): number {
   const span = ANCHOR_CHECK_MAX_CALLS - ANCHOR_CHECK_MIN_CALLS + 1;
   return ANCHOR_CHECK_MIN_CALLS + Math.floor(Math.random() * span);
+}
+
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}$/;
+
+/**
+ * The warning built from this text is meant to be printed verbatim to the human, so never
+ * echo arbitrary caller input into it: only a well-formed id is quoted back.
+ */
+function describeSessionId(sessionId: string): string {
+  return SESSION_ID_PATTERN.test(sessionId) ? `"${sessionId}"` : "(malformed, not shown)";
+}
+
+/**
+ * Returns a fresh tag that differs from every value in `avoid`. With only a few thousand
+ * combinations, independent draws collide often enough (about 1 in 5,000 per pair) that the
+ * anchor could equal the printed key, or a rotated anchor could re-disclose the root anchor.
+ */
+function distinctTag(...avoid: string[]): string {
+  let tag: string;
+  do {
+    tag = randomTag();
+  } while (avoid.includes(tag));
+  return tag;
 }
 
 const ANCHOR_CHECK_INSTRUCTION =
@@ -115,7 +141,7 @@ export class CanaryRegistry {
     if (!chain) {
       return this.mint(
         "UNKNOWN_SESSION",
-        `Supplied session_id "${sessionId}" was not recognized (server restart, expiry after 6h idle, or a fabricated id). A new key, anchor, and root_anchor have been minted.`,
+        `Supplied session_id ${describeSessionId(sessionId)} was not recognized (server restart, expiry after 6h idle, or a fabricated id). A new key, anchor, and root_anchor have been minted.`,
       );
     }
 
@@ -153,7 +179,7 @@ export class CanaryRegistry {
         result.warning = result.warning ? `${result.warning}\n${rollingWarning}` : rollingWarning;
       }
       // Resolved (match or mismatch) — rotate to a fresh anchor and reschedule the next check.
-      chain.anchor = randomTag();
+      chain.anchor = distinctTag(chain.anchor, chain.key, chain.rootAnchor);
       chain.anchorPending = false;
       chain.callsUntilAnchorCheck = randomAnchorWindow();
       result.anchor = chain.anchor;
@@ -211,10 +237,14 @@ export class CanaryRegistry {
   }
 
   private mint(status: "ISSUED" | "UNKNOWN_SESSION", detail: string): CheckResult {
-    const sessionId = randomBytes(4).toString("hex");
+    this.evictIfFull();
+    let sessionId: string;
+    do {
+      sessionId = randomBytes(4).toString("hex");
+    } while (this.chains.has(sessionId));
     const key = randomTag();
-    const anchor = randomTag();
-    const rootAnchor = randomTag();
+    const anchor = distinctTag(key);
+    const rootAnchor = distinctTag(key, anchor);
     const now = Date.now();
     this.chains.set(sessionId, {
       sessionId,
@@ -249,6 +279,22 @@ export class CanaryRegistry {
       result.warning = `⚠️ CONTINUITY WARNING: ${status} — ${detail}`;
     }
     return result;
+  }
+
+  /** Drops the least recently seen session(s) so the registry never exceeds MAX_SESSIONS. */
+  private evictIfFull(): void {
+    while (this.chains.size >= MAX_SESSIONS) {
+      let oldestId: string | undefined;
+      let oldestSeen = Infinity;
+      for (const [id, chain] of this.chains) {
+        if (chain.lastSeenAt < oldestSeen) {
+          oldestSeen = chain.lastSeenAt;
+          oldestId = id;
+        }
+      }
+      if (oldestId === undefined) return;
+      this.chains.delete(oldestId);
+    }
   }
 
   private sweepExpired(): void {
