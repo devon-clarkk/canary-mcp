@@ -71,6 +71,16 @@ function randomAnchorWindow(): number {
   return ANCHOR_CHECK_MIN_CALLS + Math.floor(Math.random() * span);
 }
 
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}$/;
+
+/**
+ * The warning built from this text is meant to be printed verbatim to the human, so never
+ * echo arbitrary caller input into it: only a well-formed id is quoted back.
+ */
+function describeSessionId(sessionId: string): string {
+  return SESSION_ID_PATTERN.test(sessionId) ? `"${sessionId}"` : "(malformed, not shown)";
+}
+
 const ANCHOR_CHECK_INSTRUCTION =
   "On your NEXT call to this tool, also supply the `anchor` field with the value you were given when it was " +
   "last issued — recalled from memory only, since it has not been restated anywhere since. Do not print it " +
@@ -115,7 +125,7 @@ export class CanaryRegistry {
     if (!chain) {
       return this.mint(
         "UNKNOWN_SESSION",
-        `Supplied session_id "${sessionId}" was not recognized (server restart, expiry after 6h idle, or a fabricated id). A new key, anchor, and root_anchor have been minted.`,
+        `Supplied session_id ${describeSessionId(sessionId)} was not recognized (server restart, expiry after 6h idle, or a fabricated id). A new key, anchor, and root_anchor have been minted.`,
       );
     }
 
