@@ -58,6 +58,9 @@ interface ChainState {
   callsUntilAnchorCheck: number;
   rootAnchor: string;
   rootAnchorChecks: number;
+  /** How many root_anchor checks were answered correctly. Only a correct answer puts the real value
+   *  back into the transcript, so only these weaken what a later check proves. */
+  rootAnchorMatches: number;
   createdAt: number;
   lastSeenAt: number;
 }
@@ -190,19 +193,27 @@ export class CanaryRegistry {
     }
 
     chain.rootAnchorChecks += 1;
+    // A wrong guess never re-discloses the real value, so a check still reaches back to turn 1 until
+    // the root_anchor has been answered correctly once.
+    const sinceTurnOne = chain.rootAnchorMatches === 0;
     const isFirstCheck = chain.rootAnchorChecks === 1;
     const match = rootAnchor === chain.rootAnchor;
     result.rootAnchorStatus = match ? "MATCH" : "MISMATCH";
 
     if (match) {
-      result.rootAnchorDetail = isFirstCheck
-        ? "Confirmed — this is the first-ever root_anchor check on this session, so this proves the model's context genuinely reaches back to turn 1."
-        : `Confirmed — but this is check #${chain.rootAnchorChecks} on this session, so it only proves retention since the previous check, not since turn 1 (answering a check necessarily re-discloses the value into recent context).`;
+      chain.rootAnchorMatches += 1;
+      result.rootAnchorDetail = sinceTurnOne
+        ? isFirstCheck
+          ? "Confirmed — this is the first-ever root_anchor check on this session, so this proves the model's context genuinely reaches back to turn 1."
+          : `Confirmed: this is check #${chain.rootAnchorChecks} on this session, but no earlier check answered it correctly, so the value was never re-disclosed and this still proves the model's context genuinely reaches back to turn 1.`
+        : `Confirmed — but this is check #${chain.rootAnchorChecks} on this session, so it only proves retention since the previous correct check, not since turn 1 (answering a check necessarily re-discloses the value into recent context).`;
     } else {
-      const scope = isFirstCheck
-        ? "all the way back to turn 1 of this conversation (this was the first-ever check on this session)"
-        : `back to its most recent disclosure (check #${chain.rootAnchorChecks} on this session) — not necessarily all the way to turn 1`;
-      result.rootAnchorDetail = `Not confirmed — the supplied root_anchor does not match. The correct value is never disclosed.`;
+      const scope = sinceTurnOne
+        ? isFirstCheck
+          ? "all the way back to turn 1 of this conversation (this was the first-ever check on this session)"
+          : `all the way back to turn 1 of this conversation (check #${chain.rootAnchorChecks} on this session, but no earlier check answered it correctly, so it was never re-disclosed)`
+        : `back to its most recent disclosure by a correct check (check #${chain.rootAnchorChecks} on this session) — not necessarily all the way to turn 1`;
+      result.rootAnchorDetail = `Not confirmed — the supplied root_anchor does not match: the model could not recall content ${scope}. The correct value is never disclosed.`;
       const rootWarning =
         `⚠️ ROOT CONTEXT LOSS — the supplied root_anchor does not match. This is the strongest signal this ` +
         `protocol can give: the model could not recall content ${scope}.`;
@@ -224,6 +235,7 @@ export class CanaryRegistry {
       callsUntilAnchorCheck: randomAnchorWindow(),
       rootAnchor,
       rootAnchorChecks: 0,
+      rootAnchorMatches: 0,
       createdAt: now,
       lastSeenAt: now,
     });
