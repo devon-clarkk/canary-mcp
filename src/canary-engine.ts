@@ -84,6 +84,19 @@ function describeSessionId(sessionId: string): string {
   return SESSION_ID_PATTERN.test(sessionId) ? `"${sessionId}"` : "(malformed, not shown)";
 }
 
+/**
+ * Returns a fresh tag that differs from every value in `avoid`. With only a few thousand
+ * combinations, independent draws collide often enough (about 1 in 5,000 per pair) that the
+ * anchor could equal the printed key, or a rotated anchor could re-disclose the root anchor.
+ */
+function distinctTag(...avoid: string[]): string {
+  let tag: string;
+  do {
+    tag = randomTag();
+  } while (avoid.includes(tag));
+  return tag;
+}
+
 const ANCHOR_CHECK_INSTRUCTION =
   "On your NEXT call to this tool, also supply the `anchor` field with the value you were given when it was " +
   "last issued — recalled from memory only, since it has not been restated anywhere since. Do not print it " +
@@ -166,7 +179,7 @@ export class CanaryRegistry {
         result.warning = result.warning ? `${result.warning}\n${rollingWarning}` : rollingWarning;
       }
       // Resolved (match or mismatch) — rotate to a fresh anchor and reschedule the next check.
-      chain.anchor = randomTag();
+      chain.anchor = distinctTag(chain.anchor, chain.key, chain.rootAnchor);
       chain.anchorPending = false;
       chain.callsUntilAnchorCheck = randomAnchorWindow();
       result.anchor = chain.anchor;
@@ -230,8 +243,8 @@ export class CanaryRegistry {
       sessionId = randomBytes(4).toString("hex");
     } while (this.chains.has(sessionId));
     const key = randomTag();
-    const anchor = randomTag();
-    const rootAnchor = randomTag();
+    const anchor = distinctTag(key);
+    const rootAnchor = distinctTag(key, anchor);
     const now = Date.now();
     this.chains.set(sessionId, {
       sessionId,
